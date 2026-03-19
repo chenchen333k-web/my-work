@@ -1,0 +1,253 @@
+ <!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>早八·情绪</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/p5.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.0/addons/p5.sound.min.js"></script>
+    <style>
+        body { margin: 0; padding: 0; background: #222; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+        canvas { display: block; border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.3); }
+    </style>
+</head>
+<body>
+<script>
+let eyeImg;
+let bgm;
+let musicStarted = false;
+
+// 手动标记的重音时间点（秒）
+let beatTimes = [];
+let triggered = [];
+let lastTime = 0;
+
+const STORAGE_KEY = 'walkingHome_beatTimes';
+
+let anxietyChars = ["累","燥","困","烦","倦","慌","茫","躁","忧","熬"];
+let tears = [];
+
+// 情绪计数器
+let emotionCounts = {};
+anxietyChars.forEach(char => emotionCounts[char] = 0);
+
+// 鼠标悬停状态
+let mouseOverEye = false;
+let hoverPulse = 0; // 用于悬停光晕的脉冲值
+
+function preload() {
+  eyeImg = loadImage('eye.jpg');
+  bgm = loadSound('eye.mp3');
+}
+
+function setup() {
+  createCanvas(800, 692);
+  noStroke();
+  textAlign(CENTER, CENTER);
+  
+  loadBeatTimes();
+  
+  // 预置几滴眼泪
+  for (let i = 0; i < 5; i++) {
+    tears.push(createTear(random(320, 480), random(520, 650)));
+  }
+}
+
+function draw() {
+  background(255);
+  image(eyeImg, 0, 0, 800, 692);
+  
+  // 检查鼠标是否在眼睛区域（近似椭圆区域）
+  let d = dist(mouseX, mouseY, 400, 346); // 眼睛中心大致在 (400,346)
+  mouseOverEye = (d < 150);
+  
+  // 更新悬停脉冲
+  if (mouseOverEye) {
+    hoverPulse = (hoverPulse + 5) % 360;
+  } else {
+    hoverPulse = 0;
+  }
+  
+  // 绘制悬停光晕（多层半透明同心圆）- 中心下移至 (400, 415)
+  if (mouseOverEye) {
+    push();
+    noStroke();
+    let pulseScale = map(sin(radians(hoverPulse)), -1, 1, 0.85, 1.15);
+    for (let i = 0; i < 6; i++) {
+      let radius = map(i, 0, 5, 140, 240) * pulseScale;
+      let alpha = map(i, 0, 5, 60, 0);
+      fill(120, 160, 255, alpha);
+      ellipse(400, 415, radius, radius); // 光晕中心下移
+    }
+    pop();
+  }
+  
+  manageTears();
+
+  // 自动爆发检测
+  if (musicStarted && bgm.isPlaying()) {
+    let currentPos = bgm.currentTime();
+    if (currentPos < lastTime - 0.5) {
+      triggered = new Array(beatTimes.length).fill(false);
+    }
+    lastTime = currentPos;
+    
+    for (let i = 0; i < beatTimes.length; i++) {
+      if (!triggered[i] && Math.abs(currentPos - beatTimes[i]) < 0.1) {
+        burstTears('auto');
+        triggered[i] = true;
+      }
+    }
+  }
+  
+  // 绘制情绪统计条（改为白色）
+  drawEmotionStats();
+}
+
+// 绘制情绪统计（白色条）
+function drawEmotionStats() {
+  let total = tears.length;
+  if (total === 0) return;
+  
+  let maxCount = 0;
+  for (let c of anxietyChars) {
+    maxCount = max(maxCount, emotionCounts[c]);
+  }
+  maxCount = max(maxCount, 1);
+  
+  push();
+  textAlign(LEFT);
+  textSize(12);
+  fill(0);
+  let x = width - 150;
+  let y = 100;
+  
+  for (let i = 0; i < anxietyChars.length; i++) {
+    let char = anxietyChars[i];
+    let count = emotionCounts[char];
+    let barWidth = map(count, 0, maxCount, 0, 100);
+    fill(255); // 白色填充
+    rect(x, y + i * 18, barWidth, 12);
+    fill(0); // 黑色文字
+    text(char + ' ' + count, x + 105, y + i * 18 + 9);
+  }
+  pop();
+}
+
+// 爆发眼泪
+function burstTears(type = 'auto') {
+  let count = type === 'auto' ? 80 : 100;
+  for (let i = 0; i < count; i++) {
+    let tear = createTear(random(width), random(height));
+    tear.burstType = type;
+    tears.push(tear);
+    emotionCounts[tear.char]++;
+  }
+}
+
+function mousePressed() {
+  if (!musicStarted && bgm) {
+    bgm.setVolume(0.5);
+    bgm.loop();
+    musicStarted = true;
+    triggered = new Array(beatTimes.length).fill(false);
+    lastTime = 0;
+    burstTears('click');
+  } else {
+    burstTears('click');
+  }
+}
+
+function keyPressed() {
+  if (key === ' ' && musicStarted && bgm.isPlaying()) {
+    let t = bgm.currentTime();
+    beatTimes.push(t);
+    beatTimes.sort((a, b) => a - b);
+    triggered = new Array(beatTimes.length).fill(false);
+    saveBeatTimes();
+    // 移除记录成功的视觉反馈
+  }
+}
+
+// ---------- 持久化 ----------
+function saveBeatTimes() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(beatTimes));
+}
+
+function loadBeatTimes() {
+  let saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) {
+    beatTimes = JSON.parse(saved);
+    triggered = new Array(beatTimes.length).fill(false);
+  } else {
+    beatTimes = [];
+    triggered = [];
+  }
+}
+// ---------------------------
+
+// 眼泪系统
+function manageTears() {
+  // 自然产生概率受时钟和鼠标悬停影响（时钟部分已移除，但保留悬停影响）
+  let baseProb = 0.2;
+  let speedFactor = 1.0;
+  
+  if (mouseOverEye) {
+    baseProb *= 2;
+    speedFactor = 1.5;
+  }
+  
+  if (random(1) < baseProb) {
+    let x = random(320, 480);
+    let y = random(520, 650);
+    let tear = createTear(x, y);
+    tears.push(tear);
+    emotionCounts[tear.char]++;
+  }
+  
+  for (let i = tears.length - 1; i >= 0; i--) {
+    let t = tears[i];
+    t.x += t.vx;
+    t.y += t.vy * (t.burstType ? 1 : speedFactor);
+    t.vy += 0.03;
+    t.life -= 1.2;
+    t.alpha = t.life;
+    if (t.y > height + 30 || t.life <= 0) {
+      tears.splice(i, 1);
+      if (t.char) emotionCounts[t.char]--;
+    }
+  }
+  
+  // 绘制眼泪（无描边，悬停时颜色加深）
+  for (let t of tears) {
+    push();
+    let colorFactor = mouseOverEye ? 1.3 : 1.0;
+    if (t.color === 'blue') {
+      fill(0 * colorFactor, 80 * colorFactor, 220 * colorFactor, t.alpha * 0.8);
+    } else {
+      fill(0, 0, 0, t.alpha * 0.8);
+    }
+    noStroke();
+    textFont('"SimSun", "Songti SC", "STSong", "宋体", serif');
+    textSize(t.size);
+    translate(t.x, t.y);
+    rotate(sin(t.x * 0.02 + frameCount * 0.02) * 0.02);
+    text(t.char, 0, 0);
+    pop();
+  }
+}
+
+function createTear(x, y) {
+  return {
+    char: random(anxietyChars),
+    x, y,
+    vx: random(-0.2, 0.2),
+    vy: random(0.3, 0.7),
+    alpha: 230,
+    life: 230,
+    size: random(12, 22),
+    color: random(['blue', 'black']),
+  };
+}
+</script>
+</body>
+</html>
